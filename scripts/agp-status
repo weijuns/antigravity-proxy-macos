@@ -1,0 +1,46 @@
+#!/bin/bash
+# Show Antigravity-Proxy status (desktop + CLI proxy environment).
+#
+#   agp-status              # proxy / config status
+#   agp-status --diagnose   # also explain region vs account rejections
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ "${1:-}" = "--diagnose" ]; then
+    shift
+    for candidate in "$SCRIPT_DIR/agp-diagnose" "$SCRIPT_DIR/../scripts/agp-diagnose"; do
+        if [ -x "$candidate" ]; then
+            exec "$candidate" "$@"
+        fi
+    done
+    echo "agp-diagnose is not installed." >&2
+    exit 1
+fi
+
+# shellcheck source=proxy-env.sh
+if [ -f "$SCRIPT_DIR/proxy-env.sh" ]; then
+    source "$SCRIPT_DIR/proxy-env.sh"
+else
+    source "$SCRIPT_DIR/antigravity-proxy-env.sh"
+fi
+
+launcher="$(agp_find_launcher 2>/dev/null || true)"
+if [ -z "$launcher" ]; then
+    echo "Antigravity-Proxy launcher is not installed." >&2
+    exit 1
+fi
+
+AGP_CONFIG_PATH="${AGP_CONFIG_PATH:-$HOME/Library/Application Support/AntigravityProxy/config.json}" \
+    "$launcher" --check
+echo
+echo "CLI proxy environment:"
+if agp_export_proxy_env; then
+    echo "  HTTPS_PROXY=$HTTPS_PROXY"
+    echo "  NO_PROXY=$NO_PROXY"
+else
+    echo "  (unavailable)"
+fi
+echo
+echo "Region/account diagnosis: agp-status --diagnose"
+

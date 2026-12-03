@@ -1,0 +1,7 @@
+build/
+dist/
+*.dSYM/
+.DS_Store
+.agents/
+.gemini/
+__pycache__/

@@ -1,0 +1,68 @@
+{
+    "_comment": "Antigravity-Proxy macOS configuration. Stable path: ~/Library/Application Support/AntigravityProxy/config.json",
+    "_version": "2.4.0-macos.1",
+    "log_level": "info",
+    "proxy": {
+        "host": "127.0.0.1",
+        "port": 7890,
+        "type": "socks5"
+    },
+    "fake_ip": {
+        "enabled": true,
+        "cidr": "198.18.0.0/15"
+    },
+    "timeout": {
+        "connect": 5000,
+        "send": 5000,
+        "recv": 5000
+    },
+    "updates": {
+        "enabled": false,
+        "check_delay_ms": 15000,
+        "timeout_ms": 5000,
+        "notify_once": true,
+        "allow_insecure_mirrors": true,
+        "mirrors": [
+            "https://wget.la/",
+            "https://rapidgit.jjda.de5.net/",
+            "https://fastgit.cc/",
+            "https://gitproxy.mrhjx.cn/",
+            "https://github.boki.moe/",
+            "https://github.ednovas.xyz/"
+        ]
+    },
+    "traffic_logging": false,
+    "diagnostics": {
+        "agent_ip_probe": false
+    },
+    "ui": {
+        "load_notify": "once"
+    },
+    "child_injection": true,
+    "child_injection_mode": "filtered",
+    "child_injection_exclude": [],
+    "target_processes": [
+        "Antigravity",
+        "language_server",
+        "node",
+        "agy",
+        "antigravity-acp"
+    ],
+    "proxy_rules": {
+        "allowed_ports": [
+            80,
+            443
+        ],
+        "dns_mode": "direct",
+        "ipv6_mode": "proxy",
+        "udp_mode": "block",
+        "udp_fallback": "block",
+        "routing": {
+            "enabled": true,
+            "priority_mode": "order",
+            "default_action": "proxy",
+            "use_default_private": true,
+            "rules": []
+        }
+    }
+}

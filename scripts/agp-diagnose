@@ -1,0 +1,435 @@
+#!/bin/bash
+# agp-diagnose - Explain why Antigravity refuses the current session.
+#
+# Port of upstream v2.6.6 (yuaotian/antigravity-proxy): when Antigravity reports
+# "User location is not supported" / an ineligible account, Google does not say
+# whether the *egress IP* or the *account's associated region* is the problem.
+# This script separates the two using only signals Google itself provides:
+#
+#   - an anonymous Gemini API probe (invalid key): a location error means the
+#     exit IP is blocked; "API key not valid" means the region gate let us in;
+#   - an anonymous loadCodeAssist probe: a location error can only be IP-side;
+#   - agy's own auth logs (failure_kind=ineligible / get_auth_status valid=true),
+#     plus the detected location Google reported to agy.
+#
+# Deliberately NOT used as rejection evidence: AICode FetchConfig's
+# LOCATION_NOT_ELIGIBLE / error_number 1008. That experimental-config call fails
+# every minute even in healthy sessions and would cause false positives.
+#
+# Usage: agp-diagnose [--json] [--quiet]
+set -uo pipefail
+
+LANG_CODE="${AGP_LANG:-zh}"
+case "$LANG_CODE" in
+    en|EN|en_*) LANG_CODE=en ;;
+    *) LANG_CODE=zh ;;
+esac
+
+JSON=0
+QUIET=0
+for arg in "$@"; do
+    case "$arg" in
+        --json) JSON=1 ;;
+        --quiet) QUIET=1 ;;
+        -h|--help)
+            echo "usage: agp-diagnose [--json] [--quiet]"
+            exit 0
+            ;;
+    esac
+done
+
+t() { # zh, en
+    if [ "$LANG_CODE" = "en" ]; then printf '%s' "$2"; else printf '%s' "$1"; fi
+}
+
+say() { [ "$QUIET" -eq 1 ] || printf '%s\n' "$*"; }
+err() { [ "$QUIET" -eq 1 ] || printf '%s\n' "$*" >&2; }
+
+if ! command -v curl >/dev/null 2>&1; then
+    err "$(t "需要 curl" "curl is required")"
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# Locate config / launcher
+# ---------------------------------------------------------------------------
+SUPPORT="$HOME/Library/Application Support/AntigravityProxy"
+CONFIG_PATH="${AGP_CONFIG_PATH:-$SUPPORT/config.json}"
+
+LAUNCHER=""
+for candidate in \
+    "${AGP_LAUNCHER:-}" \
+    "$HOME/Applications/AntigravityProxy.app/Contents/MacOS/AntigravityProxyLauncher" \
+    "/Applications/AntigravityProxy.app/Contents/MacOS/AntigravityProxyLauncher" \
+    "$HOME/.local/bin/AntigravityProxyLauncher"; do
+    if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+        LAUNCHER="$candidate"
+        break
+    fi
+done
+
+config_get() { # dotted key, fallback
+    local key="$1" fallback="$2" value="" leaf=""
+    leaf="${key##*.}"
+    if [ -n "$LAUNCHER" ]; then
+        value="$("$LAUNCHER" --config-get "$key" 2>/dev/null || true)"
+    fi
+    if [ -z "$value" ] && [ -f "$CONFIG_PATH" ]; then
+        # Minimal fallback: only flat keys under "proxy".
+        value="$(sed -n "/\"$leaf\"[[:space:]]*:/{s/.*:[[:space:]]*\"\{0,1\}\([^\",}[:space:]]*\)\"\{0,1\}.*/\1/p;q;}" \
+            "$CONFIG_PATH" 2>/dev/null || true)"
+    fi
+    if [ -z "$value" ]; then value="$fallback"; fi
+    printf '%s' "$value"
+}
+
+PROXY_HOST="$(config_get proxy.host 127.0.0.1)"
+PROXY_PORT="$(config_get proxy.port 7890)"
+PROXY_TYPE="$(config_get proxy.type socks5)"
+
+case "$PROXY_TYPE" in
+    http|https) PROXY_SCHEME="http" ;;
+    *) PROXY_SCHEME="socks5h" ;;
+esac
+PROXY_URL="$PROXY_SCHEME://$PROXY_HOST:$PROXY_PORT"
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/agp-diagnose.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+curl_probe() { # url, output-file, extra args...
+    local url="$1" out="$2"
+    shift 2
+    curl -sS --max-time 12 --proxy "$PROXY_URL" -o "$out" -w '%{http_code}' "$@" "$url" 2>"$TMP/curl.err"
+}
+
+# ---------------------------------------------------------------------------
+# 1. Proxy reachability and exit IP (proxy protocol mismatch is reported too)
+# ---------------------------------------------------------------------------
+PROXY_OK=0
+REACH_CODE="$(curl_probe "https://www.gstatic.com/generate_204" "$TMP/reach" 2>/dev/null || true)"
+case "$REACH_CODE" in
+    204|200) PROXY_OK=1 ;;
+esac
+
+MISMATCH=""
+if [ "$PROXY_OK" -eq 0 ]; then
+    # Try the other proxy protocol to tell "proxy down" from "wrong protocol".
+    if [ "$PROXY_SCHEME" = "socks5h" ]; then OTHER="http"; else OTHER="socks5h"; fi
+    OTHER_CODE="$(curl -sS --max-time 8 --proxy "$OTHER://$PROXY_HOST:$PROXY_PORT" \
+        -o /dev/null -w '%{http_code}' "https://www.gstatic.com/generate_204" 2>/dev/null || true)"
+    case "$OTHER_CODE" in
+        204|200) MISMATCH="$OTHER" ;;
+    esac
+fi
+
+EXIT_IP=""
+EXIT_COUNTRY=""
+if [ "$PROXY_OK" -eq 1 ]; then
+    if curl_probe "https://ipinfo.io/json" "$TMP/ip" >/dev/null 2>&1; then
+        EXIT_IP="$(sed -n 's/.*"ip"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/ip" | head -1)"
+        EXIT_COUNTRY="$(sed -n 's/.*"country"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/ip" | head -1)"
+    fi
+fi
+
+# A global IPv6 address means apps that dial IPv6 can bypass a TUN/proxy that
+# only handles IPv4 (FlClash with ipv6:false does exactly that). Detect it by
+# comparing the IPv6-direct exit country with the proxy exit country.
+IPV6_LEAK="false"
+IPV6_COUNTRY=""
+if ifconfig 2>/dev/null | grep -q 'inet6 2[0-9a-f]'; then
+    if curl -6 -s --max-time 10 --noproxy '*' https://ipinfo.io/json -o "$TMP/v6" 2>/dev/null; then
+        IPV6_COUNTRY="$(sed -n 's/.*"country"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/v6" | head -1)"
+    fi
+    if [ -z "$IPV6_COUNTRY" ] &&
+       curl -6 -s --max-time 10 --noproxy '*' https://ifconfig.co/json -o "$TMP/v6b" 2>/dev/null; then
+        IPV6_COUNTRY="$(sed -n 's/.*"country_iso"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/v6b" | head -1)"
+    fi
+    if [ -n "$IPV6_COUNTRY" ] && [ "$PROXY_OK" -eq 1 ] && [ "$IPV6_COUNTRY" != "$EXIT_COUNTRY" ]; then
+        IPV6_LEAK="true"
+    fi
+fi
+
+# ---------------------------------------------------------------------------
+# 2. Google-side region signals
+# ---------------------------------------------------------------------------
+classify_location_body() { # file -> blocked|key|none
+    if grep -qiE 'User location is not supported|UNSUPPORTED_LOCATION|not currently available in your location|error_number"?[^0-9]{0,8}1008' "$1" 2>/dev/null; then
+        echo blocked
+    elif grep -qiE 'API key not valid|API_KEY_INVALID|invalid API key' "$1" 2>/dev/null; then
+        echo key
+    else
+        echo none
+    fi
+}
+
+GEMINI_STATE="inconclusive"
+GEMINI_CODE="$(curl_probe "https://generativelanguage.googleapis.com/v1beta/models?key=AGP_PROBE_INVALID_KEY" "$TMP/gemini" 2>/dev/null || true)"
+if [ -n "$GEMINI_CODE" ]; then
+    body_kind="$(classify_location_body "$TMP/gemini")"
+    case "$body_kind" in
+        blocked) GEMINI_STATE="blocked" ;;
+        key) GEMINI_STATE="ok" ;;
+        *)
+            case "$GEMINI_CODE" in
+                200) GEMINI_STATE="ok" ;;
+                *) GEMINI_STATE="inconclusive" ;;
+            esac
+            ;;
+    esac
+fi
+
+LCA_STATE="inconclusive"
+LCA_CODE="$(curl_probe "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist" "$TMP/lca" \
+    -H 'Content-Type: application/json' -d '{}' 2>/dev/null || true)"
+if [ -n "$LCA_CODE" ]; then
+    body_kind="$(classify_location_body "$TMP/lca")"
+    case "$body_kind" in
+        blocked) LCA_STATE="blocked" ;;
+        *)
+            case "$LCA_CODE" in
+                200) LCA_STATE="ok" ;;
+                *) LCA_STATE="inconclusive" ;;
+            esac
+            ;;
+    esac
+fi
+
+# ---------------------------------------------------------------------------
+# 3. agy auth evidence (most recent 6 CLI logs, event-time ordered)
+# ---------------------------------------------------------------------------
+LOG_DIRS=()
+for d in "$HOME/.gemini/antigravity-cli/log" "$HOME/.gemini/antigravity/log"; do
+    [ -d "$d" ] && LOG_DIRS+=("$d")
+done
+
+# Local UTC offset, so glog wall-clock timestamps can be compared with `date +%s`.
+TZ_RAW="$(date +%z)"
+TZ_SIGN="${TZ_RAW:0:1}"
+TZ_OFFSET=$(( 10#${TZ_RAW:1:2} * 3600 + 10#${TZ_RAW:3:2} * 60 ))
+[ "$TZ_SIGN" = "-" ] && TZ_OFFSET=$(( -TZ_OFFSET ))
+
+EVENTS="$TMP/events"
+: >"$EVENTS"
+FILES_SCANNED=0
+LOG_AVAILABLE=0
+
+extract_events() { # file, seq-base
+    local file="$1" seq_base="$2"
+    local base year month
+    base="$(basename "$file")"
+    year="$(printf '%s' "$base" | sed -n 's/^cli-\([0-9]\{4\}\)[0-9]\{4\}_.*/\1/p')"
+    month="$(printf '%s' "$base" | sed -n 's/^cli-[0-9]\{4\}\([0-9]\{2\}\)[0-9]\{2\}_.*/\1/p')"
+    [ -n "$year" ] || year="$(date +%Y)"
+    [ -n "$month" ] || month="$(date +%m)"
+
+    awk -v year="$year" -v filemonth="$month" -v seqbase="$seq_base" -v tzoff="$TZ_OFFSET" '
+        function days_from_civil(y, m, d,   era, yoe, doy, doe) {
+            if (m <= 2) y -= 1
+            era = int((y >= 0 ? y : y - 399) / 400)
+            yoe = y - era * 400
+            doy = int((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1
+            doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy
+            return era * 146097 + doe - 719468
+        }
+        match($0, /^[IWEF][0-9][0-9][0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]/) {
+            line = $0
+            mon = substr(line, 2, 2) + 0
+            day = substr(line, 4, 2) + 0
+            hh  = substr(line, 7, 2) + 0
+            mi  = substr(line, 10, 2) + 0
+            ss  = substr(line, 13, 2) + 0
+            y = year + 0
+            if (mon < (filemonth + 0)) y = y + 1
+            at = days_from_civil(y, mon, day) * 86400 + hh * 3600 + mi * 60 + ss - tzoff
+            if (at <= 0) next
+
+            kind = ""
+            if (line ~ /failure_kind=ineligible/ || line ~ /reason=ineligible/ ||
+                line ~ /User location is not supported/ || line ~ /UNSUPPORTED_LOCATION/) kind = "blocked"
+            else if (line ~ /streamGenerateContent/ && line ~ /ResponseID:/) kind = "ok"
+            else if (line ~ /rpc=get_auth_status valid=true/ ||
+                     line ~ /authenticated successfully as/ ||
+                     line ~ /applyAuthResult: email=/) kind = "signed-in"
+            else if (line ~ /has_token=false/ || line ~ /You are not logged into Antigravity/) kind = "signed-out"
+
+            loc = ""
+            if (match(line, /Detected location: [A-Z][A-Z]/)) {
+                loc = substr(line, RSTART + 19, 2)
+            } else if (match(line, /detected_location"?[^A-Za-z]{0,8}"?[A-Z][A-Z]/)) {
+                seg = substr(line, RSTART, RLENGTH)
+                loc = substr(seg, RLENGTH - 1, 2)
+            }
+            if (kind == "" && loc == "") next
+            gsub(/\|/, "/", line)
+            seqbase++
+            printf "%d|%d|%s|%s|%s\n", at, seqbase, kind, loc, substr(line, 1, 240)
+        }
+    ' "$file" >>"$EVENTS"
+}
+
+if [ "${#LOG_DIRS[@]}" -gt 0 ]; then
+    seq=0
+    # Newest first (by mtime); awk sequence numbers keep document order for ties.
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        LOG_AVAILABLE=1
+        FILES_SCANNED=$((FILES_SCANNED + 1))
+        extract_events "$f" "$seq"
+        seq=$((seq + 1000000))
+    done < <(
+        find "${LOG_DIRS[@]}" -maxdepth 1 -type f -name 'cli-*.log' 2>/dev/null |
+        while IFS= read -r p; do
+            printf '%s %s\n' "$(stat -f %m "$p" 2>/dev/null || echo 0)" "$p"
+        done |
+        sort -rn | head -12 | cut -d' ' -f2-
+    )
+fi
+
+AGY_STATE="none"
+AGY_AT=0
+AGY_LINE=""
+AGY_LOCATION=""
+if [ -s "$EVENTS" ]; then
+    sort -t'|' -k1,1n -k2,2n "$EVENTS" -o "$EVENTS"
+    blocked_at=0; signedin_at=0; signedout_at=0; ok_at=0
+    blocked_line=""; loc_at=0; loc_val=""
+    while IFS='|' read -r at seq kind loc line; do
+        [ -n "${at:-}" ] || continue
+        case "$kind" in
+            blocked) blocked_at="$at"; blocked_line="$line" ;;
+            ok) ok_at="$at" ;;
+            signed-in) signedin_at="$at" ;;
+            signed-out) signedout_at="$at" ;;
+        esac
+        if [ -n "$loc" ]; then loc_at="$at"; loc_val="$loc"; fi
+    done <"$EVENTS"
+
+    NOW="$(date +%s)"
+    WINDOW=1800
+    RECENT_BLOCKED=0
+    if [ "$blocked_at" -gt 0 ] && [ $((NOW - blocked_at)) -le "$WINDOW" ]; then
+        RECENT_BLOCKED=1
+    fi
+
+    # A successful model response (streamGenerateContent with ResponseID) is the
+    # strongest "working" signal. A sign-in line alone is not: the CLI prints
+    # "authenticated successfully" on every launch, even when the account is
+    # still rejected by the API.
+    if [ "$ok_at" -gt 0 ] && [ "$ok_at" -gt "$blocked_at" ]; then
+        AGY_STATE="signed-in"; AGY_AT="$ok_at"
+    elif [ "$RECENT_BLOCKED" -eq 1 ]; then
+        AGY_STATE="blocked"; AGY_AT="$blocked_at"; AGY_LINE="$blocked_line"
+    elif [ "$blocked_at" -gt 0 ] && { [ "$ok_at" -eq 0 ] || [ "$blocked_at" -ge "$ok_at" ]; }; then
+        AGY_STATE="blocked"; AGY_AT="$blocked_at"; AGY_LINE="$blocked_line"
+    elif [ "$signedin_at" -gt 0 ] && { [ "$signedout_at" -eq 0 ] || [ "$signedin_at" -ge "$signedout_at" ]; }; then
+        AGY_STATE="signed-in"; AGY_AT="$signedin_at"
+    elif [ "$signedout_at" -gt 0 ]; then
+        AGY_STATE="signed-out"; AGY_AT="$signedout_at"
+    fi
+
+    SINCE=99999999999
+    if [ "$AGY_STATE" = "blocked" ] && [ "$blocked_at" -gt 0 ]; then
+        SINCE=$((blocked_at - WINDOW))
+    elif [ "$AGY_STATE" = "signed-in" ] && [ "$AGY_AT" -gt 0 ]; then
+        SINCE=$((AGY_AT > NOW - WINDOW ? AGY_AT : NOW - WINDOW))
+    fi
+    if [ "$loc_at" -gt 0 ] && [ "$loc_at" -ge "$SINCE" ]; then
+        AGY_LOCATION="$loc_val"
+    fi
+fi
+
+# ---------------------------------------------------------------------------
+# 4. Diagnosis (same exclusion logic as upstream v2.6.6)
+# ---------------------------------------------------------------------------
+CAUSE=""
+if [ "$LCA_STATE" = "blocked" ]; then
+    CAUSE="ip"
+elif [ "$AGY_STATE" = "blocked" ]; then
+    if [ -n "$AGY_LOCATION" ] || [ "$GEMINI_STATE" = "blocked" ]; then
+        CAUSE="ip"
+    elif [ "$GEMINI_STATE" = "ok" ]; then
+        CAUSE="account"
+    else
+        CAUSE="unknown"
+    fi
+fi
+
+if [ "$JSON" -eq 1 ]; then
+    printf '{"proxy_url":"%s","proxy_ok":%s,"proxy_protocol_mismatch":"%s","exit_ip":"%s","exit_country":"%s","ipv6_leak":%s,"ipv6_country":"%s","gemini_api":"%s","load_code_assist":"%s","agy_state":"%s","agy_detected_location":"%s","log_files_scanned":%d,"recent_blocked":%s,"cause":"%s"}\n' \
+        "$PROXY_URL" \
+        "$([ "$PROXY_OK" -eq 1 ] && echo true || echo false)" \
+        "$MISMATCH" "$EXIT_IP" "$EXIT_COUNTRY" "$IPV6_LEAK" "$IPV6_COUNTRY" \
+        "$GEMINI_STATE" "$LCA_STATE" "$AGY_STATE" "$AGY_LOCATION" "$FILES_SCANNED" \
+        "$([ "$RECENT_BLOCKED" -eq 1 ] && echo true || echo false)" "$CAUSE"
+    exit 0
+fi
+
+say "$(t "Antigravity 资格诊断" "Antigravity eligibility diagnosis")"
+say "-----------------------------------------------"
+say "$(t "代理" "Proxy"):          $PROXY_URL"
+if [ "$PROXY_OK" -eq 1 ]; then
+    say "$(t "代理连通" "Reachable"):       OK"
+    if [ -n "$EXIT_IP" ]; then
+        say "$(t "出口 IP" "Exit IP"):        $EXIT_IP ($EXIT_COUNTRY)"
+    fi
+elif [ -n "$MISMATCH" ]; then
+    say "$(t "代理端口协议不匹配：配置为" "Proxy protocol mismatch: config says") ${PROXY_TYPE}，$(t "端口实际像是" "port looks like") $MISMATCH"
+else
+    say "$(t "代理不可达" "Proxy unreachable"): $(head -1 "$TMP/curl.err" 2>/dev/null || true)"
+fi
+if [ "$IPV6_LEAK" = "true" ]; then
+    say "$(t "⚠ 公网 IPv6 直连出口" "⚠ IPv6 direct exit"): $IPV6_COUNTRY ($(t "与代理出口不同" "differs from proxy exit"))"
+    say "$(t "   部分应用可能绕过代理走 IPv6；请在 FlClash 开启 IPv6 接管，或在系统设置里关闭 IPv6。" \
+           "   Some apps may bypass the proxy over IPv6; enable IPv6 in FlClash or turn IPv6 off in macOS.")"
+fi
+say "$(t "Gemini API 探测" "Gemini API probe"): $GEMINI_STATE  ($(t "地区闸门" "region gate"))"
+say "loadCodeAssist:    $LCA_STATE"
+if [ "$AGY_STATE" = "blocked" ] && [ "$AGY_AT" -gt 0 ]; then
+    say "$(t "agy 日志" "agy logs"):        blocked ($(date -r "$AGY_AT" '+%H:%M') $(t "曾出现拒绝" "rejection seen"), ${FILES_SCANNED} $(t "个文件" "files"))"
+else
+    say "$(t "agy 日志" "agy logs"):        $AGY_STATE (${FILES_SCANNED} $(t "个文件" "files"))"
+fi
+[ -n "$AGY_LOCATION" ] && say "$(t "Google 检测地区" "Detected location"): $AGY_LOCATION"
+if [ "$RECENT_BLOCKED" -eq 1 ] && [ "$AGY_STATE" != "blocked" ]; then
+    say "$(t "注意：最近 30 分钟内有过地区拒绝，但之后重新登录过；如果现在仍报 400，请以实际请求为准并换节点。" \
+           "Note: a region rejection occurred within the last 30 minutes, followed by a new sign-in. If 400s persist, trust the live request and switch nodes.")"
+fi
+say ""
+
+case "$CAUSE" in
+    ip)
+        say "$(t "结论：出口 IP 被判定为不支持地区。" "Conclusion: the egress IP is treated as an unsupported region.")"
+        if [ -n "$AGY_LOCATION" ] && [ -n "$EXIT_COUNTRY" ] && [ "$AGY_LOCATION" != "$EXIT_COUNTRY" ]; then
+            say "$(t "  Google 判定地区是 ${AGY_LOCATION}，但代理出口是 ${EXIT_COUNTRY}——说明 Google 对" \
+                   "  Google reports $AGY_LOCATION while the proxy exit is $EXIT_COUNTRY: Google's own")"
+            say "$(t "  这个 IP 的库认定与公共 GeoIP 不同（机房/转售 IP 常见），不是本地代理泄漏。" \
+                   "  IP database disagrees with public GeoIP (common for hosting/resold IPs), not a local leak.")"
+        fi
+        say "$(t "  → 换一个节点（优先住宅/ISP 出口，避免机房 IP），并确保所有" "  → Switch to another node (prefer residential/ISP over datacenter), and make sure all")"
+        say "$(t "    Antigravity 域名都走同一个节点。" "    Antigravity domains use the same node.")"
+        ;;
+    account)
+        say "$(t "结论：出口 IP 已通过 Google 地区检查，问题更可能出在账号。" "Conclusion: the exit IP passed Google's region gate; the account is the likely cause.")"
+        say "$(t "  → Google 账号《服务条款》关联地区可能不受支持。可尝试：" "  → The Google account's associated region may be unsupported. Try:")"
+        say "    https://policies.google.com/country-association-form"
+        say "$(t "  → 或改用支持地区注册/关联的 Google 账号。" "  → Or use an account associated with a supported region.")"
+        ;;
+    unknown)
+        say "$(t "结论：证据不足（Gemini 探测失败），无法区分 IP 与账号。" "Conclusion: not enough evidence (Gemini probe failed) to tell IP from account.")"
+        say "$(t "  → 检查代理后重试；仍被拒时优先换节点。" "  → Check the proxy and retry; if still rejected, switch nodes first.")"
+        ;;
+    *)
+        if [ "$AGY_STATE" = "signed-out" ] && [ "$AGY_AT" -gt 0 ]; then
+            say "$(t "结论：agy 未登录，不是地区问题。" "Conclusion: agy is not signed in; this is not a region problem.")"
+            say "$(t "  → 运行 agy 完成登录。" "  → Run agy and sign in.")"
+        elif [ "$GEMINI_STATE" = "blocked" ]; then
+            say "$(t "结论：Gemini API 判定出口地区不支持（尚未登录 Antigravity）。" "Conclusion: Gemini API rejects the exit region (Antigravity is not signed in).")"
+        elif [ "$GEMINI_STATE" = "ok" ]; then
+            say "$(t "结论：未发现地区拒绝，出口地区检查通过。" "Conclusion: no region rejection found; the exit region check passes.")"
+        else
+            say "$(t "结论：暂时无法判定，请检查代理和网络后重试。" "Conclusion: inconclusive; check the proxy and network, then retry.")"
+        fi
+        ;;
+esac
+
+exit 0

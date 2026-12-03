@@ -1,0 +1,52 @@
+#!/bin/bash
+# Run the Antigravity CLI (agy) through the configured proxy.
+#
+# Usage:
+#   agy-proxy [agy args...]
+#   agy-proxy --agp-status          # print the proxy configuration
+#
+# The wrapper sets HTTPS_PROXY/HTTP_PROXY/ALL_PROXY/NO_PROXY and then execs
+# the real agy binary. agy is a Go program and honours these variables for
+# both HTTP and gRPC traffic.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=proxy-env.sh
+if [ -f "$SCRIPT_DIR/proxy-env.sh" ]; then
+    source "$SCRIPT_DIR/proxy-env.sh"
+else
+    source "$SCRIPT_DIR/antigravity-proxy-env.sh"
+fi
+
+if [ "${1:-}" = "--agp-status" ]; then
+    agp_export_proxy_env >/dev/null 2>&1 || true
+    echo "config:    ${AGP_CONFIG_PATH:-$HOME/Library/Application Support/AntigravityProxy/config.json}"
+    echo "proxy:     ${AGP_PROXY_URL:-(not configured)}"
+    echo "no_proxy:  ${NO_PROXY:-}"
+    exit 0
+fi
+
+if ! agp_export_proxy_env; then
+    if [ "${AGP_STRICT:-0}" = "1" ]; then
+        exit 1
+    fi
+    echo "[agy-proxy] warning: proxy configuration unavailable, running agy directly" >&2
+fi
+
+AGY="${AGP_AGY:-}"
+if [ -z "$AGY" ]; then
+    if command -v agy >/dev/null 2>&1; then
+        AGY="$(command -v agy)"
+    elif [ -x "$HOME/.local/bin/agy" ]; then
+        AGY="$HOME/.local/bin/agy"
+    else
+        echo "agy not found. Install the Antigravity CLI or set AGP_AGY=/path/to/agy." >&2
+        exit 127
+    fi
+fi
+
+if [ "${AGP_VERBOSE:-0}" = "1" ]; then
+    echo "[agy-proxy] using ${AGP_PROXY_URL:-direct}" >&2
+fi
+
+exec "$AGY" "$@"
