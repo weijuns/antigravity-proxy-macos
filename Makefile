@@ -81,9 +81,10 @@ dist: app
 	@cp setup.sh config.json $(DIST_ROOT)/
 	@if [ -f README.md ]; then cp README.md $(DIST_ROOT)/; fi
 	@if [ -f README_EN.md ]; then cp README_EN.md $(DIST_ROOT)/; fi
+	@if [ -d docs ]; then cp -R docs $(DIST_ROOT)/; fi
 	@cp -R scripts $(DIST_ROOT)/scripts
 	@cp resources/config-web/index.html $(DIST_ROOT)/config-web.html
-	@chmod +x $(DIST_ROOT)/setup.sh $(DIST_ROOT)/scripts/agy-proxy $(DIST_ROOT)/scripts/agp-run $(DIST_ROOT)/scripts/agp-status $(DIST_ROOT)/scripts/agp-diagnose $(DIST_ROOT)/scripts/proxy-env.sh
+	@chmod +x $(DIST_ROOT)/setup.sh $(DIST_ROOT)/scripts/agy-proxy $(DIST_ROOT)/scripts/gui-proxy-env.sh $(DIST_ROOT)/scripts/agp-run $(DIST_ROOT)/scripts/agp-status $(DIST_ROOT)/scripts/agp-diagnose $(DIST_ROOT)/scripts/proxy-env.sh
 	@rm -f dist/antigravity-proxy-macos-arm64.tar.gz
 	@COPYFILE_DISABLE=1 tar -czf dist/antigravity-proxy-macos-arm64.tar.gz -C dist antigravity-proxy-macos
 	@echo "Created dist/antigravity-proxy-macos-arm64.tar.gz"

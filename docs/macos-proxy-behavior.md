@@ -88,6 +88,17 @@ State refresh took 1801ms
 适合已经在使用系统代理的场景。它把变量写入 launchd 的用户会话环境，LaunchServices
 （Dock / Finder）启动的 app 会继承。
 
+项目已内置安装命令：
+
+```bash
+./setup.sh gui-env on       # 安装并加载（默认读取当前代理配置）
+./setup.sh gui-env status   # 查看状态
+./setup.sh gui-env off      # 卸载并清除变量
+```
+
+默认 label 为 `com.antigravity-proxy.gui-env`，可用 `AGP_GUI_ENV_LABEL` 覆盖。
+下面是它生成的 plist 模板。
+
 plist 路径：`~/Library/LaunchAgents/com.antigravity-proxy.gui-env.plist`
 
 ```xml
@@ -102,16 +113,16 @@ plist 路径：`~/Library/LaunchAgents/com.antigravity-proxy.gui-env.plist`
     <array>
         <string>/bin/sh</string>
         <string>-c</string>
-        <string>launchctl setenv HTTPS_PROXY socks5://127.0.0.1:7890; launchctl setenv HTTP_PROXY socks5://127.0.0.1:7890; launchctl setenv ALL_PROXY socks5://127.0.0.1:7890; launchctl setenv https_proxy socks5://127.0.0.1:7890; launchctl setenv http_proxy socks5://127.0.0.1:7890; launchctl setenv all_proxy socks5://127.0.0.1:7890</string>
+        <string>launchctl setenv HTTPS_PROXY socks5://127.0.0.1:7890; launchctl setenv HTTP_PROXY socks5://127.0.0.1:7890; launchctl setenv ALL_PROXY socks5://127.0.0.1:7890; launchctl setenv https_proxy socks5://127.0.0.1:7890; launchctl setenv http_proxy socks5://127.0.0.1:7890; launchctl setenv all_proxy socks5://127.0.0.1:7890; launchctl setenv NO_PROXY '127.0.0.1,localhost,::1,*.local,.local'; launchctl setenv no_proxy '127.0.0.1,localhost,::1,*.local,.local'</string>
     </array>
 
     <key>RunAtLoad</key>
     <true/>
 
     <key>StandardOutPath</key>
-    <string>/tmp/antigravity-proxy-gui-env.log</string>
+    <string>/Users/你的用户名/Library/Logs/antigravity-proxy-gui-env.log</string>
     <key>StandardErrorPath</key>
-    <string>/tmp/antigravity-proxy-gui-env.log</string>
+    <string>/Users/你的用户名/Library/Logs/antigravity-proxy-gui-env.log</string>
 </dict>
 </plist>
 ```

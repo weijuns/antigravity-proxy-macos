@@ -23,6 +23,8 @@ RUNTIME_DIR="/tmp/antigravity-proxy-$(id -u)"
 CONFIG_PATH="$SUPPORT_DIR/config.json"
 LOCAL_BIN="$HOME/.local/bin"
 LAUNCH_AGENT="$HOME/Library/LaunchAgents/com.antigravityproxy.launcher.plist"
+GUI_ENV_LABEL="${AGP_GUI_ENV_LABEL:-com.antigravity-proxy.gui-env}"
+GUI_ENV_PLIST="$HOME/Library/LaunchAgents/$GUI_ENV_LABEL.plist"
 DESKTOP_LINK="$HOME/Desktop/Antigravity Proxy.app"
 UPDATE_REPO="${AGP_UPDATE_REPO:-yuaotian/antigravity-proxy}"
 UPDATE_ASSET="${AGP_UPDATE_ASSET:-antigravity-proxy-macos-arm64.tar.gz}"
@@ -132,12 +134,13 @@ install_cli() {
     fi
     install_copy_file "$scripts_dir/proxy-env.sh" "$LOCAL_BIN/antigravity-proxy-env.sh"
     install_copy_file "$scripts_dir/agy-proxy" "$LOCAL_BIN/agy-proxy"
+    install_copy_file "$scripts_dir/gui-proxy-env.sh" "$LOCAL_BIN/gui-proxy-env.sh"
     install_copy_file "$scripts_dir/agp-run" "$LOCAL_BIN/agp-run"
     install_copy_file "$scripts_dir/agp-status" "$LOCAL_BIN/agp-status"
     install_copy_file "$scripts_dir/agp-diagnose" "$LOCAL_BIN/agp-diagnose"
-    ok "$(t "命令行工具已安装: agy-proxy / agp-run / agp-status / agp-diagnose" \
-          "CLI tools installed: agy-proxy / agp-run / agp-status / agp-diagnose" \
-          "CLI установлены: agy-proxy / agp-run / agp-status / agp-diagnose")"
+    ok "$(t "命令行工具已安装: agy-proxy / gui-proxy-env / agp-run / agp-status / agp-diagnose" \
+          "CLI tools installed: agy-proxy / gui-proxy-env / agp-run / agp-status / agp-diagnose" \
+          "CLI установлены: agy-proxy / gui-proxy-env / agp-run / agp-status / agp-diagnose")"
     case ":$PATH:" in
         *":$LOCAL_BIN:"*) ;;
         *)
@@ -452,10 +455,13 @@ cmd_uninstall() {
             *) info "$(t "已取消" "Cancelled" "Отменено")"; return 0 ;;
         esac
     fi
+    if [ -x "$LOCAL_BIN/gui-proxy-env.sh" ]; then
+        "$LOCAL_BIN/gui-proxy-env.sh" uninstall >/dev/null 2>&1 || true
+    fi
     remove_autostart
     rm -rf "$APP_DEST"
     rm -f "$DESKTOP_LINK"
-    rm -f "$LOCAL_BIN/agy-proxy" "$LOCAL_BIN/agp-run" "$LOCAL_BIN/agp-status" "$LOCAL_BIN/agp-diagnose" "$LOCAL_BIN/antigravity-proxy-env.sh"
+    rm -f "$LOCAL_BIN/agy-proxy" "$LOCAL_BIN/gui-proxy-env.sh" "$LOCAL_BIN/agp-run" "$LOCAL_BIN/agp-status" "$LOCAL_BIN/agp-diagnose" "$LOCAL_BIN/antigravity-proxy-env.sh"
     ok "$(t "已卸载应用与命令行工具" "Application and CLI tools removed" "Приложение и CLI удалены")"
     if [ "$purge" -eq 1 ]; then
         rm -rf "$SUPPORT_DIR" "$LOG_DIR" "$RUNTIME_DIR"
@@ -582,7 +588,8 @@ cmd_update() {
         cp "$package_root/scripts/agp-run" "$LOCAL_BIN/agp-run" 2>/dev/null || true
         cp "$package_root/scripts/agp-status" "$LOCAL_BIN/agp-status" 2>/dev/null || true
         cp "$package_root/scripts/agp-diagnose" "$LOCAL_BIN/agp-diagnose" 2>/dev/null || true
-        chmod 0755 "$LOCAL_BIN"/agy-proxy "$LOCAL_BIN"/agp-run "$LOCAL_BIN"/agp-status "$LOCAL_BIN"/agp-diagnose 2>/dev/null || true
+        cp "$package_root/scripts/gui-proxy-env.sh" "$LOCAL_BIN/gui-proxy-env.sh" 2>/dev/null || true
+        chmod 0755 "$LOCAL_BIN"/agy-proxy "$LOCAL_BIN"/gui-proxy-env.sh "$LOCAL_BIN"/agp-run "$LOCAL_BIN"/agp-status "$LOCAL_BIN"/agp-diagnose 2>/dev/null || true
     fi
 
     ok "$(t "更新完成: $new_version" "Update complete: $new_version" "Обновление завершено: $new_version")"
@@ -722,6 +729,19 @@ EOF
     esac
 }
 
+cmd_gui_env() {
+    local script="$LOCAL_BIN/gui-proxy-env.sh"
+    if [ ! -x "$script" ]; then
+        if [ -x "$SCRIPT_DIR/scripts/gui-proxy-env.sh" ]; then
+            script="$SCRIPT_DIR/scripts/gui-proxy-env.sh"
+        else
+            err "$(t "请先安装: ./setup.sh install" "Install first: ./setup.sh install" "Сначала установите: ./setup.sh install")"
+            return 1
+        fi
+    fi
+    "$script" "$@"
+}
+
 cmd_autostart() {
     case "${1:-}" in
         on) install_autostart ;;
@@ -749,6 +769,7 @@ show_menu() {
     echo "  6) $(t "开机自启 开/关" "Toggle login autostart" "Автозапуск вкл/выкл")"
     echo "  7) $(t "agy 自动代理 开/关" "Toggle agy auto-proxy" "Автопрокси agy вкл/выкл")"
     echo "  8) $(t "卸载" "Uninstall" "Удалить")"
+    echo "  9) $(t "桌面端 GUI 代理环境 开/关" "Toggle GUI proxy environment" "Прокси-среда GUI вкл/выкл")"
     echo "  L) $(t "切换语言" "Switch language" "Сменить язык")"
     echo "  Q) $(t "退出" "Quit" "Выход")"
 }
@@ -777,6 +798,13 @@ interactive_menu() {
                 fi
                 ;;
             8) cmd_uninstall ;;
+            9)
+                if [ -f "$GUI_ENV_PLIST" ]; then
+                    cmd_gui_env uninstall
+                else
+                    cmd_gui_env install
+                fi
+                ;;
             l|L)
                 case "$LANG_CODE" in
                     zh) LANG_CODE=en ;;
@@ -804,6 +832,7 @@ $(t "用法: ./setup.sh <命令>" "Usage: ./setup.sh <command>" "Использ�
   status                          $(t "查看状态" "Show status" "Статус")
   autostart on|off                $(t "开机自启" "Login autostart" "Автозапуск")
   shell-hook on|off|status        $(t "让 agy 自动走代理" "Make agy use the proxy automatically" "Автопрокси для agy")
+  gui-env on|off|status           $(t "桌面端 GUI 代理环境（LaunchAgent）" "GUI proxy environment for Dock apps (LaunchAgent)" "Прокси-среда GUI (LaunchAgent)")
   uninstall [--purge] [--yes]     $(t "卸载" "Uninstall" "Удалить")
 
 $(t "不带参数运行会进入交互式菜单。" "Run without arguments for the interactive menu." "Без аргументов открывается меню.")
@@ -825,6 +854,7 @@ main() {
         status) cmd_status "$@" ;;
         autostart) cmd_autostart "$@" ;;
         shell-hook) cmd_shell_hook "$@" ;;
+        gui-env) cmd_gui_env "$@" ;;
         uninstall) cmd_uninstall "$@" ;;
         help|--help|-h) usage ;;
         *) usage; return 2 ;;

@@ -213,6 +213,20 @@ source ~/.zshrc   # 或打开新终端
 > `agy-proxy` 只设置环境变量，不修改 `agy` 本体；因此 Antigravity CLI 升级后依然有效。
 > 非交互脚本中请显式使用 `agy-proxy ...`。
 
+### 桌面端 Antigravity（LaunchAgent，推荐）
+
+桌面端的 `language_server` 仍然需要 `HTTPS_PROXY`。项目内置了 LaunchAgent 方案，
+不需要额外的 app 图标，点原版 Antigravity 图标即可生效：
+
+```bash
+./setup.sh gui-env on      # 安装并加载 LaunchAgent
+./setup.sh gui-env status  # 查看状态
+./setup.sh gui-env off     # 卸载并清除变量
+```
+
+注意：这是全局 GUI 环境变量，所有 GUI app 都会继承；代理软件关闭时，依赖这些变量的
+app 会连不上。详见 [docs/macos-proxy-behavior.md](docs/macos-proxy-behavior.md)。
+
 ### 在 Orca 里使用 Antigravity 对话
 
 Orca 的 native Antigravity chat 使用自带的 `agy_acp_server.par`。这个 Go 进程**不读 macOS
@@ -252,6 +266,7 @@ source ~/.zshenv     # 或打开新终端
 ./setup.sh doctor                      # 诊断
 ./setup.sh status                      # 状态
 ./setup.sh autostart on|off            # 登录时自动启动
+./setup.sh gui-env on|off|status       # 桌面端 GUI 代理环境（LaunchAgent）
 ./setup.sh uninstall [--purge]         # 卸载（--purge 同时删配置/日志）
 ```
 
