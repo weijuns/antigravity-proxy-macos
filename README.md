@@ -12,6 +12,7 @@
 - [它解决什么问题](#它解决什么问题)
 - [macOS 上的实现方式](#macos-上的实现方式)
 - [环境要求](#环境要求)
+- [实测记录与最新做法](docs/macos-proxy-behavior.md)
 - [快速开始](#快速开始)
 - [命令行用法](#命令行用法)
 - [配置说明](#配置说明)
@@ -190,9 +191,13 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 
 ### 让 `agy` 自动走代理
 
-macOS 的**系统代理只对 AppKit/Chromium 等生效**，Go 编写的 `agy` 只认
-`HTTPS_PROXY` 等环境变量。因此直接运行 `agy` 时，登录页、模型列表和 API
-都会超时。推荐启用 shell 钩子：
+> **2026-12 实测更新**：`agy` 1.5.23 起会主动读取 macOS 系统代理（内部使用
+> `scutil`）。只要代理软件开启了系统代理，通常无需额外配置即可使用 CLI。
+> `HTTPS_PROXY` / `agy-proxy` 仍然适用于 `agy update`、部分非交互场景，以及
+> 桌面端的 `language_server`。完整实测与最新做法见
+> [docs/macos-proxy-behavior.md](docs/macos-proxy-behavior.md)。
+
+如果你使用的是较旧版本，或需要显式控制，仍可启用 shell 钩子（可选）：
 
 ```bash
 ./setup.sh shell-hook on
