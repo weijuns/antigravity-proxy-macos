@@ -4,6 +4,8 @@
 >
 > 本项目是 [yuaotian/antigravity-proxy](https://github.com/yuaotian/antigravity-proxy) 的 macOS 原生移植，并吸收了
 > [PR #148](https://github.com/yuaotian/antigravity-proxy/pull/148) 的启动守护、配置保护与一键向导思路。
+>
+> **下载最新版：** [GitHub Releases](https://github.com/weijuns/antigravity-proxy-macos/releases/latest)
 
 ---
 
@@ -114,25 +116,26 @@ xcode-select --install
 
 ## 快速开始
 
-### 方式 A：一键安装（推荐）
+### 最短路径（推荐）
+
+从 [Releases](https://github.com/weijuns/antigravity-proxy-macos/releases/latest) 下载
+`antigravity-proxy-macos-arm64.tar.gz`，解压后执行：
 
 ```bash
-# 在发布包目录或源码根目录
-./setup.sh install --shell-hook
+./setup.sh install --yes   # 安装/修复应用与命令行工具
+./setup.sh gui-env on      # 桌面端：点原版 Antigravity 图标即可
 ```
 
-`--shell-hook` 会同时启用 `agy` 自动代理和 Orca native Antigravity chat 所需的环境变量；
-也可以安装后单独执行 `./setup.sh shell-hook on`。
+然后直接点原版 **Antigravity** 图标。
 
-脚本会：
+- **CLI**：`agy` 1.5.23+ 会读取 macOS 系统代理，只开代理软件的系统代理即可，无需其他配置。
+- **桌面端**：`gui-env on` 通过 LaunchAgent 注入代理环境，不需要额外的 app 图标；
+  撤销用 `./setup.sh gui-env off`。
+- **旧版本 / Orca native chat**：仍需要环境变量时，额外执行 `./setup.sh shell-hook on`。
+- **想用自带启动器**：也可以双击安装后的 **Antigravity Proxy**，效果等同。
 
-1. 把 `AntigravityProxy.app` 安装到 `~/Applications/`
-2. 把配置与注入库安装到 `~/Library/Application Support/AntigravityProxy/`
-3. 安装命令行工具到 `~/.local/bin/`
-4. 创建桌面快捷方式
-5. 打印自检结果（代理端口、Antigravity、签名、日志目录）
-
-之后双击桌面上的 **Antigravity Proxy** 即可。
+> `gui-env` 是全局 GUI 环境变量；代理软件关闭时，依赖这些变量的 app 会连不上。
+> 完整实测与说明见 [docs/macos-proxy-behavior.md](docs/macos-proxy-behavior.md)。
 
 ### 方式 B：手动安装
 

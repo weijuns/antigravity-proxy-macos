@@ -1,6 +1,6 @@
 {
     "_comment": "Antigravity-Proxy macOS configuration. Stable path: ~/Library/Application Support/AntigravityProxy/config.json",
-    "_version": "2.4.0-macos.1",
+    "_version": "2.5.0-macos.1",
     "log_level": "info",
     "proxy": {
         "host": "127.0.0.1",
