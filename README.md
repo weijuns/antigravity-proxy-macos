@@ -133,6 +133,8 @@ xcode-select --install
   撤销用 `./setup.sh gui-env off`。
 - **旧版本 / Orca native chat**：仍需要环境变量时，额外执行 `./setup.sh shell-hook on`。
 - **想用自带启动器**：也可以双击安装后的 **Antigravity Proxy**，效果等同。
+- **中文界面**：推荐搭配 [antigravity-langpack](https://github.com/CHANPAJN/antigravity-langpack)，
+  免改 `app.asar`、不影响自动更新，详见下方。
 
 > `gui-env` 是全局 GUI 环境变量；代理软件关闭时，依赖这些变量的 app 会连不上。
 > 完整实测与说明见 [docs/macos-proxy-behavior.md](docs/macos-proxy-behavior.md)。
@@ -229,6 +231,23 @@ source ~/.zshrc   # 或打开新终端
 
 注意：这是全局 GUI 环境变量，所有 GUI app 都会继承；代理软件关闭时，依赖这些变量的
 app 会连不上。详见 [docs/macos-proxy-behavior.md](docs/macos-proxy-behavior.md)。
+
+### 中文汉化（推荐搭配）
+
+Antigravity 官方客户端没有内置中文。推荐搭配
+[antigravity-langpack](https://github.com/CHANPAJN/antigravity-langpack)
+（LINUX DO [介绍帖](https://linux.do/t/topic/3236585)），搭配本项目使用体验更佳：
+
+- 免改 `app.asar`、不破坏 macOS 签名，客户端自动更新后仍然生效
+- 15 种语言 × 3,003 条离线词库，设置面板内实时切换
+- 与本项目的免 TUN 代理方案完全兼容
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/CHANPAJN/antigravity-langpack/main/install.sh \
+  | sh -s -- --lang zh-CN
+```
+
+> 这是第三方开源项目（MIT），安装、卸载与更多语言见其 README。
 
 ### 在 Orca 里使用 Antigravity 对话
 
