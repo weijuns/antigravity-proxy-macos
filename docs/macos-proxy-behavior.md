@@ -1,6 +1,6 @@
 # macOS 代理行为实测与最新做法（2026-12）
 
-> 测试版本：Antigravity CLI `agy` 1.5.23；桌面端 `language_server` 2.36.0；macOS 27.3。
+> 测试版本：Antigravity CLI `agy` 1.5.23；桌面端 `language_server` 2.36.0 / 2.39.0；macOS 27.3。
 >
 > 测试代理：[FlClash](https://github.com/chen08209/FlClash)，开启系统代理（HTTP/SOCKS `127.0.0.1:7890`），TUN 关闭。
 >
@@ -10,9 +10,10 @@
 
 | 目标 | 只开系统代理 | 说明 |
 |------|--------------|------|
-| `agy` CLI | ✅ 可用 | 1.5.23 会主动读取 macOS 系统代理 |
-| 桌面端 Antigravity | ❌ 不可用 | Electron 走系统代理，但 `language_server` 直连 |
-| 桌面端 + `HTTPS_PROXY` | ✅ 可用 | 注入环境变量即可，不需要 TUN |
+| `agy` CLI | ✅ 可用 | 1.5.23+ 会主动读取 macOS 系统代理 |
+| 桌面端 2.39.0+ | ✅ 可用 | 纯原版即可，`language_server` 读取系统代理 |
+| 桌面端 2.36.0 | ❌ 不可用 | 旧行为：`language_server` 直连，需要 `HTTPS_PROXY` |
+| 桌面端 2.36.0 + `HTTPS_PROXY` | ✅ 可用 | 注入环境变量即可，不需要 TUN |
 
 ---
 
@@ -37,7 +38,9 @@ env -i HOME="$HOME" PATH="/usr/bin:/bin" \
 
 ---
 
-## 2. 桌面端：Electron 正常，`language_server` 不读系统代理
+## 2. 桌面端：2.36.0 的旧行为与 2.39.0 的修复
+
+### 2.36.0（旧行为）
 
 只开系统代理、直接启动 `Antigravity.app` 时：
 
@@ -68,6 +71,18 @@ State refresh took 1801ms
 
 **结论**：桌面端必须让 `language_server` 拿到 `HTTPS_PROXY`（或使用 TUN 全局接管）。
 
+### 2.39.0（纯原版实测，2026-12-09）
+
+- 清空所有代理环境变量，关闭 TUN，只开 FlClash 系统代理
+- 直接启动官方 2.39.0（仅加 `--remote-debugging-port=0` 用于自动化，不影响网络）
+- `language_server` 环境：无任何代理变量
+- 到 `127.0.0.1:7890`：**9 条 ESTABLISHED** 连接
+- 通过 CDP 真实发送消息，模型返回 **`PURE-CLIENT-OK`**
+- 客户端自动更新 2.38.0 → **2.39.0** 成功
+
+**结论**：2.39.0+ 不需要 `HTTPS_PROXY` / TUN，系统代理即可。测试中仍有少量
+非关键端点的直连 `SYN_SENT`，但不影响核心对话。
+
 ---
 
 ## 3. 最新做法
@@ -76,14 +91,18 @@ State refresh took 1801ms
 
 只开代理软件的系统代理。无需额外配置。
 
-### 3.2 桌面端（三选一）
+### 3.2 桌面端
 
-1. **本项目启动器**（推荐）：按应用注入环境变量 / 代理参数，不影响其他 app。
+**2.39.0+：什么都不用配，只开系统代理。**
+
+**旧版本 / 特殊环境**（三选一）：
+
+1. **本项目启动器**：按应用注入环境变量 / 代理参数，不影响其他 app。
 2. **LaunchAgent + `launchctl setenv`**：不需要额外的 app 图标，点击原版 Antigravity 图标即可；
    代价是环境变量对**所有 GUI app** 生效。
 3. **TUN**：兜底方案。
 
-#### 方案 A：LaunchAgent（全局 GUI 环境）
+#### 方案 A：LaunchAgent（全局 GUI 环境，旧版本可选）
 
 适合已经在使用系统代理的场景。它把变量写入 launchd 的用户会话环境，LaunchServices
 （Dock / Finder）启动的 app 会继承。
@@ -164,7 +183,8 @@ launchctl unsetenv HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy http_proxy all_p
   于从终端启动的场景。
 - **不建议改 `Info.plist` 的 `LSEnvironment`**：虽然能实现 app 专属环境变量，但会破坏代码签名，
   且 app 更新会覆盖。
-- 以上结论基于 `agy` 1.5.23 / `language_server` 2.36.0；升级后建议重新验证。
+- **2.39.0+ 官方客户端只读系统代理**，不需要本项目，也不需要 TUN；系统代理关闭时会直接失败。
+- 以上结论基于 `agy` 1.5.23 / `language_server` 2.36.0 / 2.39.0；升级后建议重新验证。
 - Orca 的 `agy_acp_server.par` 不在本次测试范围内；如果使用 Orca native chat，仍建议按 README
   的 shell 环境变量方式配置。
 
@@ -173,3 +193,5 @@ launchctl unsetenv HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy http_proxy all_p
 ## 5. 变更记录
 
 - 2026-12-06：初版。基于 FlClash 系统代理、TUN 关闭的环境实测。
+- 2026-12-09：补充 2.39.0 实测：纯原版、无环境变量、无 TUN，真实对话成功；
+  本项目对 2.39.0+ 已非必需。

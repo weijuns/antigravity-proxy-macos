@@ -5,6 +5,10 @@
 > 本项目是 [yuaotian/antigravity-proxy](https://github.com/yuaotian/antigravity-proxy) 的 macOS 原生移植，并吸收了
 > [PR #148](https://github.com/yuaotian/antigravity-proxy/pull/148) 的启动守护、配置保护与一键向导思路。
 >
+> **2026-12 实测：Antigravity 2.39.0 起，官方客户端已能读取 macOS 系统代理。**
+> 只开代理软件的系统代理即可，**不需要 TUN，也不需要本项目**；本项目主要面向旧版本、
+> 按应用代理和地区诊断。
+>
 > **下载最新版：** [GitHub Releases](https://github.com/weijuns/antigravity-proxy-macos/releases/latest)
 
 ---
@@ -30,9 +34,11 @@
 
 ## 它解决什么问题
 
-- Antigravity 在部分网络环境下不遵守系统代理，必须开 Clash TUN 才能联网。
+- **Antigravity 2.39.0 之前**，在部分网络环境下不遵守系统代理，必须开 Clash TUN 才能联网。
+- **2.39.0 起官方客户端已能读取 macOS 系统代理**，只开代理软件的系统代理即可，不再需要 TUN。
 - TUN 会接管全部流量、影响本地开发，而且通常需要更高权限。
-- 本工具只让 **Antigravity 相关进程** 走代理，其他应用完全不受影响。
+- 本工具只让 **Antigravity 相关进程** 走代理，其他应用完全不受影响；主要适用于旧版本、
+  按应用代理和地区诊断。
 
 核心特性：
 
@@ -116,23 +122,27 @@ xcode-select --install
 
 ## 快速开始
 
-### 最短路径（推荐）
+### 最短路径
+
+> **Antigravity 2.39.0+ / `agy` 1.5.23+**：只开代理软件的系统代理即可，客户端和 CLI
+> 都能直接使用；不需要 TUN，也不需要安装本项目。中文界面见下方
+> [中文汉化](#中文汉化推荐搭配)。
+
+如果你使用的是旧版本，或需要按应用代理 / 诊断，再安装本项目。
 
 从 [Releases](https://github.com/weijuns/antigravity-proxy-macos/releases/latest) 下载
 `antigravity-proxy-macos-arm64.tar.gz`，解压后执行：
 
 ```bash
 ./setup.sh install --yes   # 安装/修复应用与命令行工具
-./setup.sh gui-env on      # 桌面端：点原版 Antigravity 图标即可
+./setup.sh gui-env on      # 仅旧版本或需要显式环境变量时
 ```
 
-然后直接点原版 **Antigravity** 图标。
-
-- **CLI**：`agy` 1.5.23+ 会读取 macOS 系统代理，只开代理软件的系统代理即可，无需其他配置。
-- **桌面端**：`gui-env on` 通过 LaunchAgent 注入代理环境，不需要额外的 app 图标；
+- **CLI**：`agy` 1.5.23+ 会读取 macOS 系统代理，只开系统代理即可。
+- **桌面端**：2.39.0+ 直接读系统代理；`gui-env on` 仅用于旧版本或需要显式 `HTTPS_PROXY` 的场景，
   撤销用 `./setup.sh gui-env off`。
 - **旧版本 / Orca native chat**：仍需要环境变量时，额外执行 `./setup.sh shell-hook on`。
-- **想用自带启动器**：也可以双击安装后的 **Antigravity Proxy**，效果等同。
+- **想用自带启动器**：也可以双击安装后的 **Antigravity Proxy**。
 - **中文界面**：推荐搭配 [antigravity-langpack](https://github.com/CHANPAJN/antigravity-langpack)，
   免改 `app.asar`、不影响自动更新，详见下方。
 
@@ -218,9 +228,10 @@ source ~/.zshrc   # 或打开新终端
 > `agy-proxy` 只设置环境变量，不修改 `agy` 本体；因此 Antigravity CLI 升级后依然有效。
 > 非交互脚本中请显式使用 `agy-proxy ...`。
 
-### 桌面端 Antigravity（LaunchAgent，推荐）
+### 桌面端 Antigravity（2.39.0+ 不再需要；旧版本可选）
 
-桌面端的 `language_server` 仍然需要 `HTTPS_PROXY`。项目内置了 LaunchAgent 方案，
+**2.39.0 起 `language_server` 也会读取 macOS 系统代理**，只开系统代理即可，不再需要这一步。
+如果你使用旧版本，或需要显式环境变量，项目内置了 LaunchAgent 方案，
 不需要额外的 app 图标，点原版 Antigravity 图标即可生效：
 
 ```bash
